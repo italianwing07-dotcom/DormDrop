@@ -82,7 +82,7 @@ export function MessageSellerButton({
       const messageText = caughtError instanceof Error ? caughtError.message : String(caughtError);
 
       if (messageText === "sign-in-required") {
-        setError("Sign in with your verified school email to message this seller.");
+        router.push(`/login?next=/listings/${encodeURIComponent(listingId)}`);
         return;
       }
 
@@ -130,7 +130,7 @@ export function MessageSellerButton({
       const messageText = caughtError instanceof Error ? caughtError.message : String(caughtError);
 
       if (messageText === "sign-in-required") {
-        setError("Sign in with your verified school email to message this seller.");
+        router.push(`/login?next=/listings/${encodeURIComponent(listingId)}`);
       } else if (messageText === "email-not-verified") {
         setError("Please verify your school email before messaging sellers.");
       } else {

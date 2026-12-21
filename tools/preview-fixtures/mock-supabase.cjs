@@ -184,6 +184,9 @@ function photoPng(seed) {
 }
 
 const uploads = new Map();
+if (process.env.EMPTY_MARKETPLACE === "1") {
+  for (const key of ["listings", "conversations", "messages", "saved_listings", "reports"]) db[key] = [];
+}
 const PRISTINE = JSON.stringify(db);
 function resetDb() {
   const fresh = JSON.parse(PRISTINE);
@@ -300,7 +303,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   let body = null;
-  if (["POST", "PATCH", "PUT"].includes(req.method)) {
+  if (["POST", "PATCH", "PUT", "DELETE"].includes(req.method)) {
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const raw = Buffer.concat(chunks);
@@ -329,7 +332,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, session(u).user);
     }
     if (action === "logout") return send(res, 204, null);
-    if (action === "signup") return send(res, 200, { ...session(USERS.buyer), session: null });
+    if (action === "signup") return send(res, 200, { ...session(USERS.buyer).user, email: body.email, email_confirmed_at: null });
     if (action === "recover" || action === "resend") return send(res, 200, {});
     return send(res, 200, {});
   }
@@ -338,10 +341,23 @@ const server = http.createServer(async (req, res) => {
   if (path.startsWith("/storage/v1/object/")) {
     const objectPath = path.replace("/storage/v1/object/", "").replace(/^public\//, "");
     if (req.method === "POST" || req.method === "PUT") {
+      // Storage JS posts a multipart form containing the compressed file.
+      const type = req.headers["content-type"] || "";
+      if (type.startsWith("multipart/form-data")) {
+        const parsed = await new Response(body, { headers: { "Content-Type": type } }).formData();
+        const file = [...parsed.values()].find((value) => typeof value !== "string");
+        if (!file) return send(res, 400, { message: "Missing file" });
+        body = Buffer.from(await file.arrayBuffer());
+      }
       uploads.set(objectPath, body);
       return send(res, 200, { Key: objectPath, Id: randomUUID() });
     }
-    if (req.method === "DELETE") { uploads.delete(objectPath); return send(res, 200, []); }
+    if (req.method === "DELETE") {
+      const removed = (body?.prefixes ?? [])
+        .filter((name) => uploads.delete(objectPath + "/" + name))
+        .map((name) => ({ name }));
+      return send(res, 200, removed);
+    }
     const stored = uploads.get(objectPath);
     if (!stored) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { "content-type": "image/jpeg", "access-control-allow-origin": "*" });
@@ -351,6 +367,18 @@ const server = http.createServer(async (req, res) => {
   // ---- PostgREST subset ----
   if (path.startsWith("/rest/v1/")) {
     const table = path.replace("/rest/v1/", "").split("?")[0];
+    const caller = userByToken(req);
+    const moderator = db.moderators.some((member) => member.user_id === caller?.id);
+    if (table === "rpc/is_moderator") return send(res, 200, moderator);
+    if (table === "rpc/review_report") {
+      const report = db.reports.find((row) => row.id === body.report_id);
+      if (!moderator || !report) return send(res, 403, { message: "Cannot review" });
+      report.status = body.action === "remove" ? "resolved" : "reviewed";
+      report.reviewed_at = new Date().toISOString();
+      db.hidden_listings = db.hidden_listings.filter((row) => row.listing_id !== report.listing_id);
+      if (body.action === "remove") db.hidden_listings.push({ listing_id: report.listing_id });
+      return send(res, 200, null);
+    }
     if (!db[table]) return send(res, 404, { message: `relation "${table}" does not exist` });
 
     const wantsObject = (req.headers.accept || "").includes("pgrst.object");
@@ -358,7 +386,15 @@ const server = http.createServer(async (req, res) => {
     const wantsCount = prefer.includes("count=exact");
 
     if (req.method === "GET" || req.method === "HEAD") {
-      const rows = applyQuery(db[table], url.searchParams);
+      let rows = applyQuery(db[table], url.searchParams);
+      if (table === "listings") {
+        rows = rows.filter((item) => moderator || item.user_id === caller?.id ||
+          !db.hidden_listings.some((hidden) => hidden.listing_id === item.id));
+        if (!caller) rows = rows.map(({ seller_email, ...item }) => item);
+      }
+      if (table === "saved_listings" && url.searchParams.get("select") === "listings(*)") {
+        rows = rows.map((row) => ({ listings: db.listings.find((item) => item.id === row.listing_id) ?? null }));
+      }
       const headers = wantsCount
         ? { "content-range": `0-${Math.max(rows.length - 1, 0)}/${rows.length}` }
         : {};
@@ -375,7 +411,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST") {
       const incoming = Array.isArray(body) ? body : [body];
       const created = incoming.map((row) => {
-        const complete = { id: row.id || randomUUID(), created_at: new Date().toISOString(), ...row };
+        const complete = { ...(table === "reports" ? { status: "open" } : {}), id: row.id || randomUUID(), created_at: new Date().toISOString(), ...row };
         const conflictKeys = table === "saved_listings" ? ["user_id", "listing_id"] : ["id"];
         const dup = db[table].find((r) => conflictKeys.every((k) => r[k] === complete[k]));
         if (dup) {
@@ -410,6 +446,12 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "DELETE") {
       const rows = applyQuery(db[table], url.searchParams);
       db[table] = db[table].filter((r) => !rows.includes(r));
+      if (table === "listings") {
+        const ids = new Set(rows.map((row) => row.id));
+        db.saved_listings = db.saved_listings.filter((row) => !ids.has(row.listing_id));
+        db.conversations = db.conversations.filter((row) => !ids.has(row.listing_id));
+        db.messages = db.messages.filter((row) => db.conversations.some((c) => c.id === row.conversation_id));
+      }
       return send(res, 200, prefer.includes("return=representation") ? rows : null);
     }
   }

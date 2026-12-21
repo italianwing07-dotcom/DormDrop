@@ -257,6 +257,16 @@ with check (
   and auth.uid()::text = (storage.foldername(name))[1]
 );
 
+-- A targeted Storage delete must also be able to select the matching rows.
+-- Match the existing upload/delete folder rule, never the whole public bucket.
+drop policy if exists "Owners can select their listing images" on storage.objects;
+create policy "Owners can select their listing images"
+on storage.objects for select to authenticated
+using (
+  bucket_id = 'listing-images'
+  and (select auth.uid())::text = (storage.foldername(name))[1]
+);
+
 drop policy if exists "Authenticated users can delete their own listing images" on storage.objects;
 create policy "Authenticated users can delete their own listing images"
 on storage.objects
@@ -470,3 +480,25 @@ end;
 $$;
 revoke all on function public.review_report(uuid, text) from public, anon;
 grant execute on function public.review_report(uuid, text) to authenticated;
+
+-- Match the registration form at account creation, including registrations
+-- that do not use our web client. Existing accounts, resets and logins are unchanged.
+create or replace function public.dormloot_check_signup_email()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if new.email is null or new.email !~* '^[^[:space:]@]+@[^[:space:]@]+[.]edu$' then
+    raise exception 'DormLoot requires a school .edu email to sign up.' using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function public.dormloot_check_signup_email() from public, anon, authenticated;
+
+drop trigger if exists dormloot_check_signup_email on auth.users;
+create trigger dormloot_check_signup_email
+before insert on auth.users
+for each row execute function public.dormloot_check_signup_email();

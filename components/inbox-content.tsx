@@ -161,7 +161,7 @@ export function InboxContent() {
           <h1 className="mt-2 text-2xl font-semibold tracking-tight">Sign in to view your inbox</h1>
           <Link
             className="mt-5 inline-flex min-h-12 items-center rounded-ctl bg-campus-brand px-6 text-sm font-semibold text-white transition hover:bg-campus-brandHover"
-            href="/login"
+            href="/login?next=/inbox"
           >
             Go to login
           </Link>

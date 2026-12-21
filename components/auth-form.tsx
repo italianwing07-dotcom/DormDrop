@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { loginDestination } from "@/lib/login-destination";
 import { useRouter } from "next/navigation";
 import type { FormEvent } from "react";
 import { useState } from "react";
@@ -17,9 +18,13 @@ function getEmailRedirectTo() {
   return window.location.origin + "/profile";
 }
 
-export function AuthForm() {
+export function AuthForm({ initialMode = "login", next }: {
+  initialMode?: AuthMode;
+  next?: string | string[];
+}) {
+  const destination = loginDestination(next);
   const router = useRouter();
-  const [mode, setMode] = useState<AuthMode>("login");
+  const [mode, setMode] = useState<AuthMode>(initialMode);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -36,10 +41,12 @@ export function AuthForm() {
     setPendingVerificationEmail(null);
     setShowPassword(false);
     setShowConfirmPassword(false);
+    setAcceptedTerms(false);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isSubmitting) return;
     setError(null);
     setMessage(null);
     setIsSubmitting(true);
@@ -52,7 +59,7 @@ export function AuthForm() {
     try {
       if (mode === "login") {
         await signInWithEmail(email, password);
-        router.push("/profile");
+        router.replace(destination);
         router.refresh();
         return;
       }
@@ -77,10 +84,18 @@ export function AuthForm() {
         return;
       }
 
-      await signUpWithEmail(email, password, getEmailRedirectTo());
+      const session = await signUpWithEmail(email, password, getEmailRedirectTo());
+      if (session) {
+        router.replace(destination);
+        router.refresh();
+        return;
+      }
       setPendingVerificationEmail(email);
-      setMessage("Verification email sent.");
     } catch (caughtError) {
+      if (mode === "login" && caughtError && typeof caughtError === "object" &&
+          "code" in caughtError && caughtError.code === "email_not_confirmed") {
+        setPendingVerificationEmail(email);
+      }
       setError(getFriendlyAuthError(caughtError));
     } finally {
       setIsSubmitting(false);
@@ -118,18 +133,18 @@ export function AuthForm() {
             Verify your DormLoot account
           </h2>
           <p className="text-sm leading-6 text-campus-muted">
-            We sent a verification link to <span className="font-bold text-campus-ink">{pendingVerificationEmail}</span>. Open it to finish creating your account and return to your profile.
+            Look for a verification link at <span className="break-all font-bold text-campus-ink">{pendingVerificationEmail}</span>. Open it to finish signing up. Check spam or junk if it takes a few minutes.
           </p>
         </div>
 
         {message ? (
-          <div className="rounded-ctl bg-campus-successBg p-4 text-sm font-medium leading-6 text-campus-success">
+          <div role="status" className="rounded-ctl bg-campus-successBg p-4 text-sm font-medium leading-6 text-campus-success">
             {message}
           </div>
         ) : null}
 
         {error ? (
-          <div className="rounded-ctl bg-campus-danger/10 p-4 text-sm font-medium leading-6 text-campus-ink">
+          <div role="alert" className="rounded-ctl bg-campus-danger/10 p-4 text-sm font-medium leading-6 text-campus-ink">
             {error}
           </div>
         ) : null}
@@ -162,6 +177,7 @@ export function AuthForm() {
           className={`min-h-11 rounded-ctl text-sm font-bold transition ${
             mode === "login" ? "bg-campus-card text-campus-ink shadow-sm" : "text-campus-muted"
           }`}
+          disabled={isSubmitting}
           onClick={() => handleModeChange("login")}
           type="button"
         >
@@ -171,6 +187,7 @@ export function AuthForm() {
           className={`min-h-11 rounded-ctl text-sm font-bold transition ${
             mode === "signup" ? "bg-campus-card text-campus-ink shadow-sm" : "text-campus-muted"
           }`}
+          disabled={isSubmitting}
           onClick={() => handleModeChange("signup")}
           type="button"
         >
@@ -178,10 +195,11 @@ export function AuthForm() {
         </button>
       </div>
 
-      <form className="space-y-4" onSubmit={handleSubmit}>
-        <label className="space-y-2">
+      <form className="space-y-4" key={mode} onSubmit={handleSubmit}>
+        <label className="block space-y-2">
           <span className="text-sm font-semibold">School email</span>
           <input
+            autoCapitalize="none"
             autoComplete="email"
             className="min-h-12 w-full rounded-ctl border border-campus-border bg-campus-paper px-4 outline-none transition placeholder:text-campus-muted focus:border-campus-brand focus:bg-campus-card focus:shadow-focus"
             name="email"
@@ -190,7 +208,7 @@ export function AuthForm() {
             type="email"
           />
         </label>
-        <label className="space-y-2">
+        <label className="block space-y-2">
           <span className="text-sm font-semibold">Password</span>
           <div className="flex rounded-ctl border border-campus-border bg-campus-paper transition focus-within:border-campus-brand focus-within:bg-campus-card focus-within:ring-4 focus-within:ring-campus-brand/10">
             <input
@@ -225,7 +243,7 @@ export function AuthForm() {
 
         {mode === "signup" ? (
           <>
-            <label className="space-y-2">
+            <label className="block space-y-2">
               <span className="text-sm font-semibold">Confirm password</span>
               <div className="flex rounded-ctl border border-campus-border bg-campus-paper transition focus-within:border-campus-brand focus-within:bg-campus-card focus-within:ring-4 focus-within:ring-campus-brand/10">
                 <input
@@ -263,13 +281,13 @@ export function AuthForm() {
         ) : null}
 
         {error ? (
-          <div className="rounded-ctl bg-campus-danger/10 p-4 text-sm font-medium leading-6 text-campus-ink">
+          <div role="alert" className="rounded-ctl bg-campus-danger/10 p-4 text-sm font-medium leading-6 text-campus-ink">
             {error}
           </div>
         ) : null}
 
         {message ? (
-          <div className="rounded-ctl bg-campus-successBg p-4 text-sm font-medium leading-6 text-campus-success">
+          <div role="status" className="rounded-ctl bg-campus-successBg p-4 text-sm font-medium leading-6 text-campus-success">
             {message}
           </div>
         ) : null}

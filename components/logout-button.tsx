@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { loginUrl } from "@/lib/login-destination";
 import { useEffect, useState } from "react";
 import { signOut } from "@/lib/supabase/auth";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser-client";
@@ -9,6 +10,7 @@ import { buttonClass } from "@/components/ui";
 
 export function LogoutButton() {
   const router = useRouter();
+  const pathname = usePathname();
   const [email, setEmail] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
@@ -30,15 +32,21 @@ export function LogoutButton() {
 
   async function handleLogout() {
     setIsLoggingOut(true);
-    await signOut();
-    setEmail(null);
-    router.push("/login");
-    router.refresh();
+    try {
+      await signOut();
+      setEmail(null);
+      router.replace("/login");
+      router.refresh();
+    } catch {
+      window.alert("We could not sign you out. Check your connection and try again.");
+    } finally {
+      setIsLoggingOut(false);
+    }
   }
 
   if (!email) {
     return (
-      <Link className={buttonClass("primary", "sm", "shrink-0")} href="/login">
+      <Link className={buttonClass("primary", "sm", "shrink-0")} href={loginUrl(pathname)}>
         Log in
       </Link>
     );

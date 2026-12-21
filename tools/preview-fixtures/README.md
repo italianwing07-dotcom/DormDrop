@@ -42,6 +42,13 @@ The fixture photos are generated gradients, not real item photography. Treat
 screenshots taken against them as layout evidence, not as a preview of real
 listing imagery.
 
-To render listing images through `next/image` against this mock, add a
-development-only `remotePatterns` entry for `localhost:54321`. It is deliberately
-not committed so production image rules stay tight.
+When the configured Supabase URL is exactly `http://localhost:54321`, the
+fixture photos load directly in the browser. Production image rules stay intact.
+Use `EMPTY_MARKETPLACE=1 node tools/preview-fixtures/mock-supabase.cjs` to
+exercise the first-post flow. Run the browser smoke test with the fixture
+server in that mode and the app running against it, as described above.
+The test uses only the local app and mock, and needs Playwright with Chromium.
+
+```bash
+node tools/preview-fixtures/launch-smoke.cjs
+```

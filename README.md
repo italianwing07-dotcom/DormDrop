@@ -143,9 +143,9 @@ cannot read other users' reports or promote themselves to admin.
 
 ### Deployment order
 
-1. Apply `supabase/migrations/20260919152913_launch_readiness.sql` to the existing
-   Supabase project **before** deploying the app changes. It changes policies,
-   grants, triggers, Realtime publication membership, and storage restrictions.
+1. Apply outstanding SQL files in `supabase/migrations/` in filename order to the existing
+   Supabase project **before** deploying the matching app. They cover policies,
+   grants, triggers, Realtime publication membership, .edu signup and photo cleanup.
    `supabase/schema.sql` contains the same setup for a new project.
 2. Run `supabase/check-launch-readiness.sql`. This uses generated fixture accounts
    inside a transaction and rolls them all back; it sends no emails.

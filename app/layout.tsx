@@ -8,10 +8,20 @@ import { PasswordRecoveryRedirect } from "@/components/password-recovery-redirec
 const geistSans = Geist({ subsets: ["latin"], variable: "--font-geist-sans", display: "swap" });
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono", display: "swap" });
 
+const description = "Buy, sell, give away and request dorm items at Rose Hill and Lincoln Center. Join DormLoot with your .edu email.";
+
 export const metadata: Metadata = {
-  title: "DormLoot",
-  description:
-    "Buy, sell and give away dorm items with other Fordham students at Rose Hill and Lincoln Center."
+  metadataBase: new URL("https://www.dormloot.com"),
+  title: "DormLoot | Student marketplace at Fordham",
+  description,
+  openGraph: {
+    title: "DormLoot | Rose Hill & Lincoln Center",
+    description,
+    siteName: "DormLoot",
+    type: "website",
+    images: [{ url: "/campus-exchange.webp", width: 1120, height: 747, alt: "A moving box full of dorm essentials" }]
+  },
+  twitter: { card: "summary_large_image" }
 };
 
 export default function RootLayout({

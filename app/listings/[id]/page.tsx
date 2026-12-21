@@ -102,8 +102,8 @@ export default async function ListingDetailsPage({ params }: ListingDetailsPageP
                 <Student aria-hidden size={20} weight="duotone" />
               </span>
               <div>
-                <h2 className="text-[15px] font-semibold text-campus-ink">Student at {listing.seller.dorm}</h2>
-                <p className="text-xs text-campus-muted">Signed up with a verified school email</p>
+                <h2 className="text-[15px] font-semibold text-campus-ink">Pickup at {listing.seller.dorm}</h2>
+                <p className="text-xs text-campus-muted">Agree on a public meeting place in messages.</p>
               </div>
             </div>
             <ContactSellerActions listingId={listing.id} title={listing.title} />

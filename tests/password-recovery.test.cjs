@@ -50,10 +50,10 @@ function loadModule(relativePath, overrides = {}) {
   return module.exports;
 }
 
-async function mount(relativePath, exportName) {
+async function mount(relativePath, exportName, props = {}) {
   const helpers = loadModule("lib/supabase/auth.ts");
-  const Component = loadModule(relativePath, { "@/lib/supabase/auth": helpers })[exportName];
-  await act(async () => root.render(React.createElement(Component)));
+  const Component = loadModule(relativePath, { "@/lib/supabase/auth": helpers, "@/lib/login-destination": loadModule("lib/login-destination.ts") })[exportName];
+  await act(async () => root.render(React.createElement(Component, props)));
 }
 
 function fill(name, value) {
@@ -230,4 +230,46 @@ test("recovery callbacks on the homepage reach the password page; ordinary login
   window.history.replaceState({}, "", "/reset-password");
   handlers.forEach((callback) => callback("PASSWORD_RECOVERY", { user: { id: "fake-user" } }));
   assert.equal(calls.length, 1, "must not redirect repeatedly on the reset page");
+});
+
+test("sign-in resumes posting and only accepts known DormLoot destinations", async () => {
+  const { loginDestination } = loadModule("lib/login-destination.ts");
+  const id = "aaaa1111-aaaa-4444-8888-bbbbbbbbbbbb";
+  for (const path of ["/create", "/inbox", "/listings/" + id, "/listings/" + id + "/edit", "/inbox/" + id]) {
+    assert.equal(loginDestination(path), path);
+  }
+  for (const value of ["//elsewhere.example", "https://elsewhere.example", "/create?next=x", "/login", "/listings/../login", ["/create"]]) {
+    assert.equal(loginDestination(value), "/profile");
+  }
+  auth.signInWithPassword = async () => ({ error: null });
+  await mount("components/auth-form.tsx", "AuthForm", { next: "/create" });
+  fill("email", "buyer@another.edu"); fill("password", "test-account");
+  await submit();
+  assert.deepEqual(calls, [["replace", "/create"]]);
+});
+
+test("an unconfirmed sign-in can request a new verification email", async () => {
+  auth.signInWithPassword = async () => ({
+    error: Object.assign(new Error("Email not confirmed"), { code: "email_not_confirmed" })
+  });
+  auth.resend = async (args) => { calls.push(["resend", args.email, args.options.emailRedirectTo]); return {}; };
+  await mount("components/auth-form.tsx", "AuthForm");
+  fill("email", "Buyer@Another.edu"); fill("password", "test-account");
+  await submit();
+  assert.match(document.body.textContent, /Resend verification email/);
+  await act(async () => document.querySelector("button").click());
+  assert.deepEqual(calls, [["resend", "buyer@another.edu", "https://dormloot.example/profile"]]);
+});
+
+test("signup requires .edu, accepts another college and displays the verification step", async () => {
+  auth.signUp = async ({ email }) => { calls.push(["signup", email]); return { data: {session:null}, error: null }; };
+  await mount("components/auth-form.tsx", "AuthForm", { initialMode: "signup" });
+  fill("email", "test@example.com"); fill("password", "test-account"); fill("confirmPassword", "test-account");
+  await act(async () => document.querySelector('input[type="checkbox"]').click());
+  await submit();
+  assert.equal(calls.length, 0);
+  assert.match(document.querySelector('[role="alert"]').textContent, /\.edu/);
+  fill("email", "Test@Another.EDU"); await submit();
+  assert.deepEqual(calls, [["signup", "test@another.edu"]]);
+  assert.match(document.body.textContent, /Check your school email/);
 });

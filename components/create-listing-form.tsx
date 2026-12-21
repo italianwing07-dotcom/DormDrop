@@ -3,17 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { SellerContactField } from "@/components/seller-contact-field";
+import { removeListingPhotos, uploadListingPhotos } from "@/lib/supabase/listing-images";
 import type { User } from "@supabase/supabase-js";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser-client";
 import { campusOptions } from "@/lib/campuses";
 import { Field, Notice, buttonClass, inputClass, selectClass, textareaClass } from "@/components/ui";
 import type { ListingCategory } from "@/lib/supabase/types";
-
-const placeholderImages: Record<ListingCategory, string> = {
-  Free: "",
-  "For Sale": "",
-  Wanted: ""
-};
 
 import { prepareListingPhoto, PHOTO_ACCEPT } from "@/lib/listing-photos";
 import { normalizeListingPrice } from "@/lib/listing-price";
@@ -39,18 +35,6 @@ function moveArrayItem<T>(items: T[], fromIndex: number, toIndex: number) {
   return reorderedItems;
 }
 
-function getSafeFileName(file: File) {
-  const extension = file.name.split(".").pop()?.toLowerCase() || "jpg";
-  const baseName = file.name
-    .replace(/\.[^/.]+$/, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/(^-|-$)/g, "")
-    .slice(0, 40);
-
-  return (baseName || "listing-image") + "." + extension;
-}
-
 function makeNewPhoto(file: File): PhotoItem {
   return {
     id: crypto.randomUUID(),
@@ -66,7 +50,8 @@ function revokePhotoPreview(photo: PhotoItem) {
   }
 }
 
-export function CreateListingForm() {
+export function CreateListingForm({ wanted = false }: { wanted?: boolean }) {
+  const login = wanted ? "/login?next=%2Fcreate%3Fcategory%3DWanted" : "/login?next=/create";
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [isCheckingUser, setIsCheckingUser] = useState(true);
@@ -80,7 +65,7 @@ export function CreateListingForm() {
   const preparing = useRef(false);
   const mounted = useRef(true);
   const [isPreparingPhotos, setIsPreparingPhotos] = useState(false);
-  const [category, setCategory] = useState<ListingCategory>("Free");
+  const [category, setCategory] = useState<ListingCategory>(wanted ? "Wanted" : "Free");
 
   useEffect(() => {
     photosRef.current = photos;
@@ -174,7 +159,7 @@ export function CreateListingForm() {
       const currentUser = session?.user ?? null;
 
       if (!currentUser) {
-        router.push("/login");
+        router.push(login);
         return;
       }
 
@@ -182,64 +167,33 @@ export function CreateListingForm() {
 
       const formData = new FormData(form);
       const price = normalizeListingPrice(formData.get("price"), category);
-      let finalImageUrls: string[] = [];
-
-      if (photos.length > 0) {
-        setIsUploadingImage(true);
-        try {
-          for (const photo of photos) {
-            if (photo.type === "existing") {
-              finalImageUrls.push(photo.url);
-              continue;
-            }
-
-            const filePath = currentUser.id + "/" + crypto.randomUUID() + "-" + getSafeFileName(photo.file);
-            const { error: uploadError } = await supabase.storage
-              .from("listing-images")
-              .upload(filePath, photo.file, {
-                cacheControl: "3600",
-                upsert: false
-              });
-
-            if (uploadError) {
-              const uploadMessage = uploadError.message || "Image upload failed. Please try a different photo.";
-              setUploadError(uploadMessage);
-              throw new Error(uploadMessage);
-            }
-
-            const { data } = supabase.storage
-              .from("listing-images")
-              .getPublicUrl(filePath);
-
-            finalImageUrls.push(data.publicUrl);
-          }
-        } finally {
-          setIsUploadingImage(false);
-        }
-      }
-
-      if (finalImageUrls.length === 0) {
-        finalImageUrls = [placeholderImages[category]];
-      }
-
-      const imageUrl = finalImageUrls[0] ?? placeholderImages[category];
+      const title = String(formData.get("title") ?? "").trim();
+      const description = String(formData.get("description") ?? "").trim();
+      if (!title || !description) throw new Error("Please add a title and description before saving.");
+      setIsUploadingImage(photos.some((photo) => photo.type === "new"));
+      const { urls, uploaded } = await uploadListingPhotos(supabase, currentUser.id, photos)
+        .finally(() => setIsUploadingImage(false));
+      const imageUrl = urls[0] ?? "";
       const payload = {
         user_id: currentUser.id,
-        title: String(formData.get("title") ?? "").trim(),
-        description: String(formData.get("description") ?? "").trim(),
+        title,
+        description,
         price,
         category,
         campus: String(formData.get("campus") ?? "").trim(),
         image_url: imageUrl,
-        image_urls: finalImageUrls,
-        seller_email: currentUser.email ?? null,
+        image_urls: urls,
+        seller_email: formData.has("shareEmail") ? currentUser.email ?? null : null,
         sold: false
       };
 
-      const { error: insertError } = await supabase.from("listings").insert(payload);
+      const { error: insertError, status } = await supabase.from("listings").insert(payload);
 
       if (insertError) {
-        throw new Error(insertError.message || "Could not save this listing. Please try again.");
+        if (status >= 400 && status < 500 && uploaded.length) {
+          await removeListingPhotos(supabase, currentUser.id, uploaded);
+        }
+        throw new Error("We could not confirm your post. Check your profile before trying again.");
       }
 
       router.push("/browse");
@@ -275,14 +229,12 @@ export function CreateListingForm() {
         <p className="text-sm font-semibold text-campus-danger">Login required</p>
         <h2 className="mt-2 text-2xl font-semibold tracking-tight">Sign in to create a listing</h2>
         <p className="mt-3 text-sm leading-6 text-campus-muted">
-          DormLoot listings are connected to your account so they can appear on your profile.
+          Use your .edu email to post an item, manage it and hear from buyers.
         </p>
-        <Link
-          className="mt-5 inline-flex min-h-12 items-center rounded-ctl bg-campus-brand px-6 text-sm font-semibold text-white transition hover:bg-campus-brandHover"
-          href="/login"
-        >
-          Go to login
-        </Link>
+        <div className="mt-5 flex flex-wrap gap-3">
+          <Link className={buttonClass("primary")} href={login + "&mode=signup"}>Create account</Link>
+          <Link className={buttonClass("secondary")} href={login}>Sign in</Link>
+        </div>
       </div>
     );
   }
@@ -295,7 +247,7 @@ export function CreateListingForm() {
       <div className="flex min-h-44 flex-col items-center justify-center rounded-card border-2 border-dashed border-campus-border bg-campus-paper p-4 text-center transition hover:border-campus-brand hover:bg-campus-surface sm:p-6">
         <span className="text-sm font-semibold text-campus-ink">Photos</span>
         <span className="mt-2 max-w-sm text-sm leading-relaxed text-campus-muted">
-          Add up to 5 photos so buyers can see the condition. Listings with photos get more replies.
+          {category === "Wanted" ? "A photo is optional. Add one if it helps explain what you need." : "Add up to 5 photos so buyers can see the condition."}
         </span>
         <button
           className={buttonClass("secondary", "md", "mt-4")}
@@ -392,7 +344,7 @@ export function CreateListingForm() {
             id="title"
             maxLength={120}
             name="title"
-            placeholder="Mini fridge, 3.2 cu ft"
+            placeholder={category === "Wanted" ? "Looking for a desk lamp" : "Mini fridge, 3.2 cu ft"}
             required
             type="text"
           />
@@ -466,10 +418,12 @@ export function CreateListingForm() {
           id="description"
           maxLength={2000}
           name="description"
-          placeholder="Used it for two years, cools fast, pickup any evening this week."
+          placeholder={category === "Wanted" ? "A small adjustable lamp for my desk. I can pick it up on campus." : "Used it for two years, cools fast, pickup any evening this week."}
           required
         />
       </Field>
+
+      <SellerContactField />
 
       {error ? <Notice title="Could not post this listing">{error}</Notice> : null}
 

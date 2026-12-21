@@ -87,7 +87,7 @@ export function SaveListingButton({ listingId, listingTitle, variant = "full" }:
 
     if (!userId) {
       setError("Sign in with your school email to save listings.");
-      router.push("/login");
+      router.push(`/login?next=/listings/${encodeURIComponent(listingId)}`);
       return;
     }
 
@@ -112,7 +112,7 @@ export function SaveListingButton({ listingId, listingTitle, variant = "full" }:
       } else {
         const { error: insertError } = await supabase
           .from("saved_listings")
-          .upsert({ user_id: userId, listing_id: listingId }, { onConflict: "user_id,listing_id" });
+          .upsert({ user_id: userId, listing_id: listingId }, { onConflict: "user_id,listing_id", ignoreDuplicates: true });
 
         if (insertError) {
           throw insertError;

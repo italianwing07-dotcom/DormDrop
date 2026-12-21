@@ -21,8 +21,9 @@ function requireStrongPassword(password: string) {
 }
 
 export function getFriendlyAuthError(caughtError: unknown) {
-  const message =
-    caughtError instanceof Error ? caughtError.message.toLowerCase() : String(caughtError).toLowerCase();
+  const message = caughtError && typeof caughtError === "object" && "message" in caughtError
+    ? String(caughtError.message).toLowerCase()
+    : String(caughtError).toLowerCase();
   const code =
     caughtError && typeof caughtError === "object" && "code" in caughtError
       ? String(caughtError.code)
@@ -52,14 +53,19 @@ export function getFriendlyAuthError(caughtError: unknown) {
   if (
     message.includes("invalid login") ||
     message.includes("invalid credentials") ||
-    message.includes("email not confirmed")
+    code === "email_not_confirmed" || message.includes("email not confirmed")
   ) {
-    return message.includes("email not confirmed")
+    return code === "email_not_confirmed" || message.includes("email not confirmed")
       ? "Please verify your school email before signing in."
       : "That email and password do not match. Please try again.";
   }
 
-  if (message.includes("rate") || message.includes("too many") || message.includes("over_email_send_rate_limit")) {
+  if (code === "email_address_not_authorized" || message.includes("email address not authorized") ||
+      message.includes("error sending confirmation email") || message.includes("error sending recovery email")) {
+    return "DormLoot could not send the email. Please contact dormloot.support@gmail.com for help.";
+  }
+
+  if (code === "over_email_send_rate_limit" || message.includes("rate") || message.includes("too many") || message.includes("over_email_send_rate_limit")) {
     return "Too many attempts. Please wait a few minutes before trying again.";
   }
 
@@ -88,7 +94,7 @@ export async function signInWithEmail(email: string, password: string) {
   });
 
   if (error) {
-    throw new Error(error.message);
+    throw error;
   }
 }
 
@@ -106,7 +112,7 @@ export async function signUpWithEmail(email: string, password: string, emailRedi
   });
 
   if (error) {
-    throw new Error(error.message);
+    throw error;
   }
 
   return data.session;
@@ -125,7 +131,7 @@ export async function resendSignupVerificationEmail(email: string, emailRedirect
   });
 
   if (error) {
-    throw new Error(error.message);
+    throw error;
   }
 }
 
@@ -157,7 +163,7 @@ export async function signOut() {
   const { error } = await client.auth.signOut();
 
   if (error) {
-    throw new Error(error.message);
+    throw error;
   }
 }
 
@@ -167,7 +173,7 @@ export async function getCurrentUser() {
   const { data, error } = await client.auth.getUser();
 
   if (error) {
-    throw new Error(error.message);
+    throw error;
   }
 
   return data.user;

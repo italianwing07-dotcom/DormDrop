@@ -16,13 +16,13 @@ async function seed(db) {
   await db.exec(`
     insert into auth.users (id, instance_id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data)
     values
-      ('${SELLER}', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'seller@example.invalid', now(), '{}', '{}'),
-      ('${BUYER}', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'buyer@example.invalid', now(), '{}', '{}'),
-      ('${OUTSIDER}', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'outsider@example.invalid', now(), '{}', '{}'),
-      ('${MODERATOR}', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'moderator@example.invalid', now(), '{}', '{}');
+      ('${SELLER}', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'seller@example.edu', now(), '{}', '{}'),
+      ('${BUYER}', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'buyer@example.edu', now(), '{}', '{}'),
+      ('${OUTSIDER}', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'outsider@example.edu', now(), '{}', '{}'),
+      ('${MODERATOR}', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'moderator@example.edu', now(), '{}', '{}');
     insert into public.moderators(user_id) values ('${MODERATOR}');
     insert into public.listings (id, user_id, title, description, price, category, campus, image_url, image_urls, seller_email)
-    values ('${LISTING}', '${SELLER}', 'Seller item', 'Owned by the seller', '20.00', 'For Sale', 'Rose Hill', '', array[]::text[], 'seller@example.invalid');
+    values ('${LISTING}', '${SELLER}', 'Seller item', 'Owned by the seller', '20.00', 'For Sale', 'Rose Hill', '', array[]::text[], 'seller@example.edu');
     insert into public.conversations (id, listing_id, buyer_id, seller_id)
     values ('${CONVERSATION}', '${LISTING}', '${BUYER}', '${SELLER}');
     insert into public.messages (id, conversation_id, sender_id, receiver_id, content)
@@ -235,6 +235,15 @@ test("photo objects belong to the uploader's own folder", async () => {
       1,
       "a student can upload into their own folder"
     );
+    const own = (await asUser(db, OUTSIDER, "select name from storage.objects"))[0].rows;
+    assert.deepEqual(own.map((row) => row.name), [`${OUTSIDER}/mine.jpg`]);
+    assert.equal((await asUser(db, null, "select name from storage.objects"))[0].rows.length, 0);
+    const removed = (await asUser(db, OUTSIDER,
+      `delete from storage.objects where bucket_id = 'listing-images' and name = '${OUTSIDER}/mine.jpg' returning name`
+    ))[0].rows;
+    assert.equal(removed.length, 1, "owners can remove their own uploaded files");
+    assert.equal(await count(db, "select count(*)::int as count from storage.objects"), 1);
+
   } finally {
     await db.close();
   }
@@ -267,7 +276,25 @@ test("a signed-out visitor cannot read seller emails", async () => {
     const asStudent = (
       await asUser(db, BUYER, `select seller_email from public.listings where id = '${LISTING}'`)
     )[0].rows;
-    assert.equal(asStudent[0].seller_email, "seller@example.invalid");
+    assert.equal(asStudent[0].seller_email, "seller@example.edu");
+  } finally {
+    await db.close();
+  }
+});
+
+test("new accounts require a school address, including outside the web form", async () => {
+  const db = await createIsolatedDb();
+  try {
+    for (const address of ["student@example.com", "test@another.edu.invalid", "a@b@example.edu", null]) {
+      await assert.rejects(
+        db.query("insert into auth.users (id,email) values (gen_random_uuid(), $1)", [address]),
+        /school .edu email/
+      );
+    }
+    for (const address of ["student@fordham.edu", "student@another.EDU", "student@school.another.edu"]) {
+      await db.query("insert into auth.users (id,email) values (gen_random_uuid(), $1)", [address]);
+    }
+    assert.equal(await count(db, "select count(*) as count from auth.users"), 3);
   } finally {
     await db.close();
   }

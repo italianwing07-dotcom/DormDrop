@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 type BrowsePageProps = {
   searchParams?: Promise<{
-    q?: string;
+    q?: string | string[];
     category?: string;
   }>;
 };
@@ -14,7 +14,7 @@ type BrowsePageProps = {
 export default async function BrowsePage({ searchParams }: BrowsePageProps) {
   const listings = await getListings();
   const resolvedSearchParams = await searchParams;
-  const initialSearchTerm = resolvedSearchParams?.q ?? "";
+  const initialSearchTerm = typeof resolvedSearchParams?.q === "string" ? resolvedSearchParams.q : "";
   const requestedCategory = resolvedSearchParams?.category ?? "";
   const initialCategory = (["Free", "For Sale", "Wanted"] as const).find(
     (category) => category === requestedCategory

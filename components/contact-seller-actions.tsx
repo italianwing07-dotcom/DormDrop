@@ -73,7 +73,7 @@ export function ContactSellerActions({ listingId, title }: ContactSellerActionsP
 
   if (!isSignedIn) {
     return (
-      <Link className={buttonClass("secondary", "md", "w-full")} href="/login">
+      <Link className={buttonClass("secondary", "md", "w-full")} href={`/login?next=/listings/${encodeURIComponent(listingId)}`}>
         Sign in to view seller contact
       </Link>
     );
@@ -82,7 +82,7 @@ export function ContactSellerActions({ listingId, title }: ContactSellerActionsP
   if (!email) {
     return (
       <p className="text-sm text-campus-muted">
-        This seller has no email on file. Use Message Seller instead.
+        Contact this seller through DormLoot messages.
       </p>
     );
   }

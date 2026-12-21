@@ -277,3 +277,41 @@ test("refresh watcher serializes events, recovers on reconnect and cleans up", a
   handlers[0][1](); await new Promise(setImmediate);
   assert.equal(runs, 3); assert.equal(removed, 1); assert.equal(unsubscribed, 1);
 });
+
+test("cleanup targets only the owner's files in this project and checks Storage's response", async () => {
+  const { removeListingPhotos } = load("lib/supabase/listing-images.ts");
+  const origin = "https://project.supabase.co";
+  const base = origin + "/storage/v1/object/public/listing-images/";
+  let requests = [];
+  const storage = {
+    getPublicUrl: name => ({ data: { publicUrl: base + name } }),
+    remove: async paths => { requests.push(...paths); return { data: paths.map(name => ({ name })) }; }
+  };
+  const client = { storage: { from: name => { assert.equal(name, "listing-images"); return storage; } } };
+  assert.equal(await removeListingPhotos(client, "seller", [
+    base + "seller/one.jpg", base + "seller/one.jpg", base + "buyer/theirs.jpg",
+    base.replace("project.", "another.") + "seller/other.jpg", "", null,
+    base + "seller/..%2Fbuyer%2Ftheirs.jpg", base + "seller/folder/file.png", base + "seller/two.gif"
+  ]), true);
+  assert.deepEqual(requests, ["seller/one.jpg", "seller/two.gif"]);
+  storage.remove = async () => ({ data: [] });
+  assert.equal(await removeListingPhotos(client, "seller", [base + "seller/one.jpg"]), false);
+});
+
+test("a failed photo batch releases its own uploads without touching the original listing", async () => {
+  const { uploadListingPhotos } = load("lib/supabase/listing-images.ts");
+  const base = "https://project.supabase.co/storage/v1/object/public/listing-images/";
+  const uploaded = [], removed = [];
+  const storage = {
+    getPublicUrl: name => ({ data: { publicUrl: base + name } }),
+    upload: async name => { uploaded.push(name); return { error: uploaded.length === 2 }; },
+    remove: async paths => { removed.push(...paths); return { data: paths }; }
+  };
+  const photo = { type: "new", file: new File(["photo"], "personal-name.jpg", { type: "image/jpeg" }) };
+  await assert.rejects(uploadListingPhotos({ storage: { from: () => storage } }, "seller", [
+    { type: "existing", url: base + "seller/old.jpg" }, photo, photo
+  ]), /could not be uploaded/);
+  assert.equal(uploaded.length, 2);
+  assert.deepEqual(removed, [uploaded[0]]);
+  assert.doesNotMatch(uploaded[0], /personal-name/);
+});

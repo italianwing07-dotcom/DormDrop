@@ -7,9 +7,21 @@ create temporary table qa_ids (seller uuid, buyer uuid, outsider uuid, moderator
 insert into qa_ids select gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid();
 grant select on qa_ids to authenticated, anon;
 
+-- Registration accepts other .edu schools and rejects unrelated domains.
+do $$
+begin
+  begin
+    insert into auth.users (id, instance_id, aud, role, email, raw_app_meta_data, raw_user_meta_data)
+    values (gen_random_uuid(), '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+      'dormloot-qa-' || gen_random_uuid() || '@example.invalid', '{"provider":"email"}', '{}');
+    raise exception 'FAILED: new account without a school address';
+  exception when check_violation then
+    if sqlerrm not like 'DormLoot requires a school%' then raise; end if;
+  end;
+end $$;
 insert into auth.users (id, instance_id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data)
 select id, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
-  'dormloot-qa-' || id || '@example.invalid', now(), '{"provider":"email"}',
+  'dormloot-qa-' || id || '@example.edu', now(), '{"provider":"email"}',
   '{"full_name":"DormLoot QA fixture","campus":"rose_hill","grad_year":"2028"}'
 from qa_ids cross join lateral unnest(array[seller,buyer,outsider,moderator]) id;
 insert into public.moderators(user_id) select moderator from qa_ids;

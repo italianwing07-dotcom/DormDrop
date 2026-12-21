@@ -8,6 +8,7 @@ import { ListingImagePlaceholder, isPlaceholderImageUrl } from "@/components/lis
 import { Badge, Button, Card, buttonClass } from "@/components/ui";
 import { ListingCardSkeleton } from "@/components/listing-card-skeleton";
 import { getCampusFilterOptions, getCampusFilterValue } from "@/lib/campuses";
+import { removeListingPhotos } from "@/lib/supabase/listing-images";
 import { mapListingRow } from "@/lib/supabase/listing-mapper";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser-client";
 import type { ListingRow } from "@/lib/supabase/types";
@@ -151,8 +152,11 @@ export function ProfileContent() {
     loadProfile();
   }, []);
 
-  async function handleDeleteListing(listingId: string) {
-    if (!user) {
+  async function handleDeleteListing(listing: ListingRow) {
+    const listingId = listing.id;
+    if (!user || deletingListingId || !window.confirm(
+      `Delete “${listing.title}” and its photos and conversations? This cannot be undone. To keep your messages, mark it sold instead.`
+    )) {
       return;
     }
 
@@ -161,14 +165,20 @@ export function ProfileContent() {
 
     try {
       const supabase = getBrowserSupabaseClient();
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("listings")
         .delete()
         .eq("id", listingId)
-        .eq("user_id", user.id);
+        .eq("user_id", user.id)
+        .select("id, image_url, image_urls");
 
-      if (error) {
-        throw error;
+      const deleted = data?.[0];
+      if (error || !deleted || deleted.id !== listingId) {
+        throw new Error("Could not confirm deletion. Refresh your profile and try again.");
+      }
+      const urls = [deleted.image_url, ...(deleted.image_urls ?? [])];
+      if (!await removeListingPhotos(supabase, user.id, urls)) {
+        setDeleteError("The listing was deleted, but we could not confirm photo removal. Contact dormloot.support@gmail.com for help.");
       }
 
       setUserListings((currentListings) =>
@@ -204,14 +214,15 @@ export function ProfileContent() {
 
     try {
       const supabase = getBrowserSupabaseClient();
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("listings")
         .update({ sold: nextSoldValue })
         .eq("id", listing.id)
-        .eq("user_id", user.id);
+        .eq("user_id", user.id)
+        .select("id");
 
-      if (error) {
-        throw error;
+      if (error || data?.length !== 1) {
+        throw new Error("Could not confirm the new status. Refresh your profile and try again.");
       }
 
       setUserListings((currentListings) =>
@@ -397,7 +408,7 @@ export function ProfileContent() {
             </label>
           ) : null}
           {activeTab === "my" && deleteError ? (
-            <div className="rounded-ctl bg-campus-danger/10 p-4 text-sm font-medium leading-6 text-campus-ink">
+            <div role="alert" className="rounded-ctl bg-campus-danger/10 p-4 text-sm font-medium leading-6 text-campus-ink">
               {deleteError}
             </div>
           ) : null}
@@ -458,7 +469,7 @@ export function ProfileContent() {
 
                       <div className="mt-auto flex flex-wrap gap-2 border-t border-campus-border pt-3">
                         <Button
-                          disabled={isUpdatingSold}
+                          disabled={isUpdatingSold || isDeleting}
                           onClick={() => handleToggleSoldListing(sourceListing)}
                           size="sm"
                           type="button"
@@ -470,8 +481,8 @@ export function ProfileContent() {
                         </Link>
                         <Button
                           className="ml-auto"
-                          disabled={isDeleting}
-                          onClick={() => handleDeleteListing(listing.id)}
+                          disabled={Boolean(deletingListingId) || isUpdatingSold}
+                          onClick={() => handleDeleteListing(sourceListing)}
                           size="sm"
                           type="button"
                           variant="danger"

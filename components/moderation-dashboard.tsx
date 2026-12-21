@@ -94,7 +94,7 @@ export function ModerationDashboard() {
       <h1 className="mt-4 text-3xl font-semibold tracking-tight">Reported listings</h1>
       {error ? <p role="alert" className="mt-4 rounded-ctl bg-campus-danger/10 p-4 text-sm">{error}</p> : null}
       {access === "loading" ? <p className="mt-5">{loading ? "Checking access…" : "Unable to check access."}</p> : null}
-      {access === "login" ? <p className="mt-5">Sign in with your admin account to review reports. <Link className="font-semibold text-campus-brand underline" href="/login">Sign in</Link></p> : null}
+      {access === "login" ? <p className="mt-5">Sign in with your admin account to review reports. <Link className="font-semibold text-campus-brand underline" href="/login?next=/admin/reports">Sign in</Link></p> : null}
       {access === "denied" ? <p className="mt-5">This page is available to DormLoot admins only.</p> : null}
       {(access === "allowed" || error) ? <button className={`${buttonClass} mt-4`} disabled={loading || Boolean(pending)} onClick={() => setRefresh((value) => value + 1)}>Refresh reports</button> : null}
       {access === "allowed" ? <>

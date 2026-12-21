@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { SellerContactField } from "@/components/seller-contact-field";
+import { removeListingPhotos, uploadListingPhotos } from "@/lib/supabase/listing-images";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { isPlaceholderImageUrl } from "@/components/listing-image-placeholder";
@@ -9,14 +11,10 @@ import { getCampusSelectOptions, getCampusSelectValue } from "@/lib/campuses";
 import type { ListingCategory, ListingRow } from "@/lib/supabase/types";
 import type { User } from "@supabase/supabase-js";
 
-const categoryOptions: ListingCategory[] = ["Free", "For Sale", "Wanted"];
-const placeholderImages: Record<ListingCategory, string> = {
-  Free: "",
-  "For Sale": "",
-  Wanted: ""
-};
 import { prepareListingPhoto, PHOTO_ACCEPT } from "@/lib/listing-photos";
 import { normalizeListingPrice } from "@/lib/listing-price";
+
+const categoryOptions: ListingCategory[] = ["Free", "For Sale", "Wanted"];
 
 type PhotoItem =
   | { id: string; type: "existing"; url: string }
@@ -45,34 +43,6 @@ function getInitialImageUrls(listing: ListingRow) {
   }
 
   return listing.image_url && !isPlaceholderImageUrl(listing.image_url) ? [listing.image_url] : [];
-}
-
-function getStoragePathFromPublicUrl(imageUrl: string) {
-  try {
-    const url = new URL(imageUrl);
-    const marker = "/storage/v1/object/public/listing-images/";
-    const markerIndex = url.pathname.indexOf(marker);
-
-    if (markerIndex === -1) {
-      return null;
-    }
-
-    return decodeURIComponent(url.pathname.slice(markerIndex + marker.length));
-  } catch {
-    return null;
-  }
-}
-
-function getSafeFileName(file: File) {
-  const extension = file.name.split(".").pop()?.toLowerCase() || "jpg";
-  const baseName = file.name
-    .replace(/\.[^/.]+$/, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/(^-|-$)/g, "")
-    .slice(0, 40);
-
-  return (baseName || "listing-image") + "." + extension;
 }
 
 function makeExistingPhoto(url: string): PhotoItem {
@@ -108,7 +78,7 @@ export default function EditListingPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
-  const [removedExistingUrls, setRemovedExistingUrls] = useState<string[]>([]);
+  const [category, setCategory] = useState<ListingCategory>("Free");
   const [error, setError] = useState<string | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const photosRef = useRef<PhotoItem[]>([]);
@@ -162,7 +132,7 @@ export default function EditListingPage() {
 
         setListing(data);
         setPhotos(initialImageUrls.map(makeExistingPhoto));
-        setRemovedExistingUrls([]);
+        if (data) setCategory(data.category);
       } catch (caughtError) {
         setError(
           caughtError instanceof Error
@@ -206,14 +176,6 @@ export default function EditListingPage() {
     setPhotos((currentPhotos) => {
       const photoToRemove = currentPhotos.find((photo) => photo.id === photoId);
 
-      if (photoToRemove?.type === "existing") {
-        setRemovedExistingUrls((currentUrls) =>
-          currentUrls.includes(photoToRemove.url)
-            ? currentUrls
-            : [...currentUrls, photoToRemove.url]
-        );
-      }
-
       if (photoToRemove) {
         revokePhotoPreview(photoToRemove);
       }
@@ -236,13 +198,12 @@ export default function EditListingPage() {
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!user || !listing) {
+    if (!user || !listing || preparing.current || isSaving) {
       return;
     }
 
     const form = event.currentTarget;
     const formData = new FormData(form);
-    const category = formData.get("category") as ListingCategory;
 
     setError(null);
     setIsSaving(true);
@@ -250,85 +211,42 @@ export default function EditListingPage() {
     try {
       const supabase = getBrowserSupabaseClient();
       const price = normalizeListingPrice(formData.get("price"), category);
-      let finalImageUrls: string[] = [];
-
-      if (photos.length > 0) {
-        setIsUploadingImage(true);
-
-        try {
-          for (const photo of photos) {
-            if (photo.type === "existing") {
-              finalImageUrls.push(photo.url);
-              continue;
-            }
-
-            const filePath = user.id + "/" + crypto.randomUUID() + "-" + getSafeFileName(photo.file);
-            const { error: uploadError } = await supabase.storage
-              .from("listing-images")
-              .upload(filePath, photo.file, {
-                cacheControl: "3600",
-                upsert: false
-              });
-
-            if (uploadError) {
-              throw uploadError;
-            }
-
-            const { data } = supabase.storage
-              .from("listing-images")
-              .getPublicUrl(filePath);
-
-            finalImageUrls.push(data.publicUrl);
-          }
-        } finally {
-          setIsUploadingImage(false);
-        }
-      }
-
-      if (finalImageUrls.length === 0) {
-        finalImageUrls = [placeholderImages[category]];
-      }
-
-      const imageUrl = finalImageUrls[0] ?? placeholderImages[category];
+      const title = String(formData.get("title") ?? "").trim();
+      const description = String(formData.get("description") ?? "").trim();
+      if (!title || !description) throw new Error("Please add a title and description before saving.");
+      setIsUploadingImage(photos.some((photo) => photo.type === "new"));
+      const { urls, uploaded } = await uploadListingPhotos(supabase, user.id, photos)
+        .finally(() => setIsUploadingImage(false));
+      const imageUrl = urls[0] ?? "";
       const payload = {
-        title: String(formData.get("title") ?? "").trim(),
-        description: String(formData.get("description") ?? "").trim(),
+        title,
+        description,
         price,
         category,
         campus: String(formData.get("campus") ?? "").trim(),
         image_url: imageUrl,
-        image_urls: finalImageUrls,
-        seller_email: user.email ?? listing.seller_email
+        image_urls: urls,
+        seller_email: formData.has("shareEmail") ? user.email ?? null : null
       };
 
-      const { error: updateError } = await supabase
+      const { data, error: updateError, status } = await supabase
         .from("listings")
         .update(payload)
         .eq("id", listing.id)
-        .eq("user_id", user.id);
+        .eq("user_id", user.id)
+        .select("id");
 
-      if (updateError) {
-        throw updateError;
+      if (updateError || data?.length !== 1) {
+        // A lost response may still mean the update committed.
+        if ((!updateError || (status >= 400 && status < 500)) && uploaded.length) {
+          await removeListingPhotos(supabase, user.id, uploaded);
+        }
+        throw new Error("Could not confirm your changes. Refresh this listing before trying again.");
       }
 
-      const keptExistingUrls = new Set(
-        photos
-          .filter((photo): photo is Extract<PhotoItem, { type: "existing" }> => photo.type === "existing")
-          .map((photo) => photo.url)
-      );
-      const storagePathsToRemove = removedExistingUrls
-        .filter((imageUrl) => !keptExistingUrls.has(imageUrl))
-        .map(getStoragePathFromPublicUrl)
-        .filter((storagePath): storagePath is string => Boolean(storagePath));
-
-      if (storagePathsToRemove.length > 0) {
-        const { error: removeStorageError } = await supabase.storage
-          .from("listing-images")
-          .remove(storagePathsToRemove);
-
-        if (removeStorageError) {
-          console.error("[DormLoot images] Could not remove old storage images", removeStorageError);
-        }
+      const removed = getInitialImageUrls(listing).filter((url) => !urls.includes(url));
+      if (removed.length && !await removeListingPhotos(supabase, user.id, removed)) {
+        window.alert("Your changes were saved, but we could not confirm photo removal. Contact dormloot.support@gmail.com for help.");
       }
 
       router.push("/listings/" + listing.id);
@@ -365,7 +283,7 @@ export default function EditListingPage() {
           <h1 className="mt-2 text-2xl font-semibold tracking-tight">Sign in to edit this listing</h1>
           <Link
             className="mt-5 inline-flex min-h-12 items-center rounded-ctl bg-campus-brand px-6 text-sm font-semibold text-white transition hover:bg-campus-brandHover"
-            href="/login"
+            href={`/login?next=/listings/${encodeURIComponent(listingId)}/edit`}
           >
             Go to login
           </Link>
@@ -522,6 +440,7 @@ export default function EditListingPage() {
               <input
                 className="min-h-12 w-full rounded-ctl border border-campus-border px-4 outline-none transition focus:border-campus-brand focus:shadow-focus"
                 defaultValue={listing.title}
+                maxLength={120}
                 name="title"
                 required
                 type="text"
@@ -549,7 +468,8 @@ export default function EditListingPage() {
               <span className="text-sm font-semibold">Category</span>
               <select
                 className="min-h-12 w-full rounded-ctl border border-campus-border bg-campus-card px-4 outline-none transition focus:border-campus-brand focus:shadow-focus"
-                defaultValue={listing.category}
+                value={category}
+                onChange={(event) => setCategory(event.target.value as ListingCategory)}
                 name="category"
                 required
               >
@@ -558,17 +478,19 @@ export default function EditListingPage() {
                 ))}
               </select>
             </label>
-            <label className="space-y-2">
-              <span className="text-sm font-semibold">Price ($)</span>
-              <input
-                className="min-h-12 w-full rounded-ctl border border-campus-border px-4 outline-none transition focus:border-campus-brand focus:shadow-focus"
-                defaultValue={listing.price ?? 0}
-                name="price"
-            inputMode="decimal"
-                required
-                type="text"
-              />
-            </label>
+            {category === "For Sale" ? (
+              <label className="space-y-2">
+                <span className="text-sm font-semibold">Price ($)</span>
+                <input
+                  className="min-h-12 w-full rounded-ctl border border-campus-border bg-campus-card px-4 outline-none transition focus:border-campus-brand focus:shadow-focus"
+                  defaultValue={listing.category === "For Sale" ? listing.price ?? "" : ""}
+                  name="price"
+                  inputMode="decimal"
+                  required
+                  type="text"
+                />
+              </label>
+            ) : null}
           </div>
 
           <label className="space-y-2">
@@ -576,13 +498,16 @@ export default function EditListingPage() {
             <textarea
               className="min-h-36 w-full rounded-ctl border border-campus-border px-4 py-3 text-base outline-none transition focus:border-campus-brand focus:shadow-focus sm:min-h-32 sm:text-sm"
               defaultValue={listing.description}
+              maxLength={2000}
               name="description"
               required
             />
           </label>
 
+          <SellerContactField enabled={Boolean(listing.seller_email)} />
+
           {error ? (
-            <div className="rounded-ctl bg-campus-danger/10 p-4 text-sm font-medium leading-6 text-campus-ink">
+            <div role="alert" className="rounded-ctl bg-campus-danger/10 p-4 text-sm font-medium leading-6 text-campus-ink">
               {error}
             </div>
           ) : null}

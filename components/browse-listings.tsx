@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { MagnifyingGlass, X } from "@phosphor-icons/react";
 import { ListingCard } from "@/components/listing-card";
-import { Button, Card, EmptyState, cx, inputClass, selectClass } from "@/components/ui";
+import { Button, ButtonLink, Card, EmptyState, cx, inputClass, selectClass } from "@/components/ui";
 import { getCampusFilterOptions, getCampusFilterValue } from "@/lib/campuses";
 import type { Listing } from "@/lib/listings";
 
@@ -139,7 +139,8 @@ export function BrowseListings({
         </div>
       ) : listings.length === 0 ? (
         <EmptyState
-          body="Once students start posting, items show up here. Be the first to list something from your room."
+          action={<ButtonLink href="/create?category=Wanted" variant="secondary">Ask for an item</ButtonLink>}
+          body="Have something in mind? Post a request and let students know what you need."
           title="No listings yet"
         />
       ) : (

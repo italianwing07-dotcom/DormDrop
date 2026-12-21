@@ -2,12 +2,12 @@
 
 ## Verified automatically
 
-Run all three before any deploy. All are currently green.
+Run all three against the revision being released.
 
 ```bash
 npm run lint     # 0 warnings
 npm run build    # compiles, 18 routes
-npm test         # 28 tests
+npm test         # includes signup, listing, messaging, moderation and Storage checks
 ```
 
 What the tests actually prove:
@@ -25,48 +25,44 @@ What the tests actually prove:
   moderator confirmation, photo validation, HEIC conversion wiring, resizing,
   and the password-recovery form flow.
 
-## Verified by eye, against fixture data
+## Browser check against local fixtures
 
-Every route was rendered at 390, 768 and 1440 px with no console errors, using
-`tools/preview-fixtures`. That checks layout, states and copy. It does **not**
-check Supabase behaviour, because the fixtures are a stand-in.
+Follow [the fixture instructions](../tools/preview-fixtures/README.md) to run
+the mobile seller and desktop buyer flow. It covers posting from a signed-out
+request, preparing a large photo, the five-photo cap, saving an item, messaging,
+reporting, restoring a listing, changing email visibility, marking sold, and
+deleting a listing and its photos. Use the live checks below for delivery,
+Realtime, and actual devices.
 
-## Still open, needs project access
+## Deployment checks
 
-These cannot be closed from the repository.
-
-1. **Apply the database update first.** Run
-   `supabase/migrations/20260919152913_launch_readiness.sql` against the live
-   project **before** deploying the matching app revision. It changes policies,
-   grants, triggers, Realtime publication membership and storage restrictions.
-   `supabase/schema.sql` is the same setup for a fresh project.
-2. **Apply `supabase/migrations/20261012180000_restrict_seller_email.sql`**, which
-   stops anonymous reads from returning `seller_email`. Apply it together with
-   (or just after) the release that stops selecting `*` as anon. Applied under
-   an older release, anonymous browsing breaks: PostgREST rejects the whole
-   query when it names a column the role cannot read. Rolling back the app
-   without rolling back this grant has the same effect, so revert both or
-   neither.
-3. **Run `supabase/check-launch-readiness.sql`.** It uses generated fixtures
-   inside a transaction and rolls them back. It sends no email.
-4. **Auth URL configuration.** Set Site URL to the real production domain and
-   add `https://<your-production-domain>/reset-password` to Redirect URLs. Add
-   `http://localhost:3000/reset-password` for local testing. Keep
-   `{{ .ConfirmationURL }}` in the recovery template. A redirect URL that does
-   not match is the most likely cause of a broken reset link.
-5. **Email delivery.** Confirm whether the project still uses Supabase's
-   built-in sender. Its rate limits are not sized for a real cohort; check the
-   current limits in the dashboard and decide whether custom SMTP is needed
-   before inviting students.
-6. **Storage bucket.** Confirm `listing-images` enforces the 5 MB limit and the
-   JPEG/PNG/WEBP/GIF type list. The migration sets these; verify on the live
-   bucket.
-7. **Moderator account.** Choose the confirmed owner account and insert it into
-   `public.moderators` using the SQL in the README. Report review stays locked
-   until this is done, which is safe but non-functional.
-8. **Vercel.** Confirm the project points at this repository and branch, and
-   that both `NEXT_PUBLIC_SUPABASE_*` variables are set for Production and
-   Preview. Environment changes need a new deployment to take effect.
+1. Apply migrations in chronological order for an existing project. The launch
+   migration sets up policies, moderation, triggers, Realtime and storage limits.
+   Public listing queries must use the explicit public column list before the
+   seller email restriction goes live. Reverting to anonymous select-all queries
+   will break browsing. Keep contact details out of public results.
+2. Apply `20261221213352_allow_own_listing_photo_cleanup.sql` for owner-scoped
+   access to photo objects, then `20261221214447_require_edu_for_new_accounts.sql`
+   to enforce .edu registration at account creation. The signup rule leaves
+   existing accounts untouched. If it ever interferes with registration,
+   roll back only the new trigger with
+   `drop trigger if exists dormloot_check_signup_email on auth.users;`.
+3. Run `supabase/check-launch-readiness.sql`. It creates temporary test data
+   inside a transaction and rolls it back without sending email.
+4. In Supabase Authentication, use `https://www.dormloot.com` as the Site URL.
+   Allow `https://www.dormloot.com/profile` for verification and
+   `https://www.dormloot.com/reset-password` for recovery. Keep the confirmation
+   link in the email templates. See [Supabase redirects](https://supabase.com/docs/guides/auth/redirect-urls).
+5. Check [production email delivery](https://supabase.com/docs/guides/auth/auth-smtp).
+   Verify a custom SMTP provider or email hook is active and a real school
+   inbox outside the project team receives both emails.
+6. Verify a confirmed moderator can access the report queue. Provision a new
+   moderator only if needed. Check the listing-images bucket allows JPEG, PNG,
+   WEBP and GIF up to 5 MB. Verify the photo disappears from Storage after deletion.
+7. Check the Vercel deployment for the release commit. Verify both the home
+   page and Browse against the production URL and use mobile navigation.
+   Configure the two public Supabase environment variables for each deployment
+   environment that needs to reach the backend.
 
 ## Live checks after deployment
 
@@ -115,11 +111,9 @@ descriptions; arrange pickup in messages.
 Nothing should be published as inventory without an actual item and a willing
 owner. Do not seed the marketplace with invented listings or accounts.
 
-## Open product decision
+## Registration and contact
 
-Signup accepts any `.edu` address, not `@fordham.edu` specifically. That matches
-the plan to open to other schools later. If you want Fordham-only for the first
-weeks, it needs enforcing at a trusted boundary, not just in the form, and the
-accepted domain list should be explicit. Note that a verified school email
-proves control of that inbox, not current enrollment, so trust copy should not
-overstate it.
+New accounts use any .edu address. Email verification confirms access to the
+inbox. It does not establish enrollment at Fordham. Listings are for Rose Hill
+and Lincoln Center. Sellers can opt in to showing signed-in users their email
+on individual listings. The default is in-app messages only.
